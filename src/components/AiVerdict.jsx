@@ -1,11 +1,18 @@
 export default function AiVerdict({ groqResult, localResult }) {
   const hasAiResult = groqResult && !groqResult.error;
   const vibeLevel = hasAiResult ? groqResult.vibeLevel : localResult.vibeLevel;
-  const reasoning = hasAiResult
-    ? groqResult.reasoning
-    : `Based on local pattern analysis: ${localResult.aiSignalCount} AI-typical signals and ${localResult.humanSignalCount} human-typical signals detected across ${localResult.linesScanned} lines of code.`;
-  const tellTaleSigns = hasAiResult ? groqResult.tellTaleSigns : [];
+  const isNonWeb = localResult.codeType === 'non-web';
 
+  let reasoning;
+  if (hasAiResult) {
+    reasoning = groqResult.reasoning;
+  } else if (isNonWeb) {
+    reasoning = `Non-web code detected (likely ${getCodeTypeLabel(localResult.codeType)}). ${localResult.skippedSignals} web-specific signals were skipped. Found ${localResult.humanSignalCount} human-typical signals across ${localResult.linesScanned} lines.`;
+  } else {
+    reasoning = `Local pattern analysis: ${localResult.aiSignalCount} AI-typical signals and ${localResult.humanSignalCount} human-typical signals detected across ${localResult.linesScanned} lines of code.`;
+  }
+
+  const tellTaleSigns = hasAiResult ? groqResult.tellTaleSigns : [];
   const vibeLevelColor = getVibeLevelColor(vibeLevel);
 
   return (
@@ -15,6 +22,15 @@ export default function AiVerdict({ groqResult, localResult }) {
           {vibeLevel.toUpperCase()}
         </span>
       </div>
+
+      {isNonWeb && !hasAiResult && (
+        <div style={styles.codeTypeBox}>
+          <span style={styles.codeTypeIcon}>📦</span>
+          <span style={styles.codeTypeText}>
+            Non-web code detected — web-specific patterns (Tailwind, JSX, etc.) were not checked
+          </span>
+        </div>
+      )}
 
       <p style={styles.reasoning}>{reasoning}</p>
 
@@ -47,6 +63,10 @@ export default function AiVerdict({ groqResult, localResult }) {
       )}
     </div>
   );
+}
+
+function getCodeTypeLabel() {
+  return 'C#, Python, Java, C++, or similar';
 }
 
 function getVibeLevelColor(level) {
@@ -90,6 +110,25 @@ const styles = {
     lineHeight: 1.7,
     maxWidth: 500,
     margin: 0,
+  },
+  codeTypeBox: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    padding: '10px 16px',
+    background: 'rgba(255, 214, 10, 0.05)',
+    border: '1px solid rgba(255, 214, 10, 0.12)',
+    borderRadius: 8,
+  },
+  codeTypeIcon: {
+    fontSize: 13,
+    flexShrink: 0,
+  },
+  codeTypeText: {
+    fontFamily: "'JetBrains Mono', monospace",
+    fontSize: 11,
+    color: 'rgba(255, 214, 10, 0.6)',
+    lineHeight: 1.5,
   },
   errorBox: {
     display: 'flex',

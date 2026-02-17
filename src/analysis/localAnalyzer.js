@@ -7,96 +7,87 @@ import {
   getAverageLineLength,
   getEmptyLineRatio,
   countLines,
+  detectCodeType,
 } from '../utils/helpers';
 
 export function runLocalAnalysis(code) {
+  const codeType = detectCodeType(code);
+  const isWeb = codeType === 'web' || codeType === 'unknown';
+
   const detectedSignals = [];
   let totalScore = 0;
   let aiSignalCount = 0;
   let humanSignalCount = 0;
+  let skippedSignals = 0;
 
   for (const signal of ALL_SIGNALS) {
+    // Skip web-only signals for non-web code
+    if (signal.webOnly && !isWeb) {
+      skippedSignals++;
+      continue;
+    }
+
     const regex = new RegExp(signal.pattern.source, signal.pattern.flags);
     const matches = code.match(regex);
     const matchCount = matches ? matches.length : 0;
 
-    if (matchCount > 0) {
-      const cappedCount = Math.min(matchCount, 10);
-      const score = signal.weight * cappedCount;
-      totalScore += score;
+    // Respect minimum match threshold
+    const minRequired = signal.minMatches || 1;
+    if (matchCount < minRequired) continue;
 
-      if (signal.type === 'ai') aiSignalCount++;
-      else if (signal.type === 'human') humanSignalCount++;
+    // Cap contribution per signal to prevent single patterns from dominating
+    const cappedCount = Math.min(matchCount, 5);
+    const score = signal.weight * cappedCount;
+    totalScore += score;
 
+    if (signal.type === 'ai') aiSignalCount++;
+    else if (signal.type === 'human') humanSignalCount++;
+
+    detectedSignals.push({
+      ...signal,
+      matchCount,
+      cappedCount,
+      score,
+      absScore: Math.abs(score),
+    });
+  }
+
+  // Heuristics — only apply if we have enough code to judge
+  const lineCount = countLines(code);
+  if (lineCount > 30 && isWeb) {
+    const commentRatio = getCommentRatio(code);
+    if (commentRatio > 0.20) {
+      const hScore = 2;
+      totalScore += hScore;
       detectedSignals.push({
-        ...signal,
-        matchCount,
-        cappedCount,
-        score,
-        absScore: Math.abs(score),
+        name: 'Very high comment ratio',
+        type: 'ai',
+        category: 'Heuristic',
+        weight: hScore,
+        matchCount: 1,
+        cappedCount: 1,
+        score: hScore,
+        absScore: hScore,
+        detail: `${(commentRatio * 100).toFixed(1)}% of lines are comments`,
       });
+      aiSignalCount++;
     }
   }
 
-  const commentRatio = getCommentRatio(code);
-  if (commentRatio > 0.15) {
-    totalScore += 3;
-    detectedSignals.push({
-      name: 'High comment ratio',
-      type: 'ai',
-      category: 'Heuristic',
-      weight: 3,
-      matchCount: 1,
-      cappedCount: 1,
-      score: 3,
-      absScore: 3,
-      detail: `${(commentRatio * 100).toFixed(1)}% of lines are comments`,
-    });
-    aiSignalCount++;
-  }
-
-  const avgLineLength = getAverageLineLength(code);
-  if (avgLineLength >= 60 && avgLineLength <= 100) {
-    totalScore += 2;
-    detectedSignals.push({
-      name: 'Consistent line length',
-      type: 'ai',
-      category: 'Heuristic',
-      weight: 2,
-      matchCount: 1,
-      cappedCount: 1,
-      score: 2,
-      absScore: 2,
-      detail: `Average line length: ${avgLineLength.toFixed(0)} chars`,
-    });
-    aiSignalCount++;
-  }
-
-  const emptyLineRatio = getEmptyLineRatio(code);
-  if (emptyLineRatio >= 0.1 && emptyLineRatio <= 0.25) {
-    totalScore += 1;
-    detectedSignals.push({
-      name: 'Perfect whitespace spacing',
-      type: 'ai',
-      category: 'Heuristic',
-      weight: 1,
-      matchCount: 1,
-      cappedCount: 1,
-      score: 1,
-      absScore: 1,
-      detail: `${(emptyLineRatio * 100).toFixed(1)}% empty lines`,
-    });
-    aiSignalCount++;
+  // If non-web code and no meaningful signals found, give a low neutral score
+  if (!isWeb && aiSignalCount === 0 && humanSignalCount === 0) {
+    totalScore = -5;
   }
 
   detectedSignals.sort((a, b) => b.absScore - a.absScore);
 
-  const normalizedScore = calculateNormalizedScore(totalScore);
+  const totalSignals = aiSignalCount + humanSignalCount;
+  const normalizedScore = calculateNormalizedScore(totalScore, totalSignals);
   const verdict = getVerdictFromScore(normalizedScore);
   const vibeLevel = getVibeLevelFromScore(normalizedScore);
 
   return {
-    normalizedScore: Math.round(normalizedScore),
+    normalizedScore,
     totalScore,
     verdict,
     vibeLevel,
@@ -104,11 +95,13 @@ export function runLocalAnalysis(code) {
     humanSignalCount,
     detectedSignals: detectedSignals.slice(0, 15),
     allSignals: detectedSignals,
-    linesScanned: countLines(code),
+    linesScanned: lineCount,
+    codeType,
+    skippedSignals,
     heuristics: {
-      commentRatio: (commentRatio * 100).toFixed(1),
-      avgLineLength: avgLineLength.toFixed(0),
-      emptyLineRatio: (emptyLineRatio * 100).toFixed(1),
+      commentRatio: (getCommentRatio(code) * 100).toFixed(1),
+      avgLineLength: getAverageLineLength(code).toFixed(0),
+      emptyLineRatio: (getEmptyLineRatio(code) * 100).toFixed(1),
     },
   };
 }
